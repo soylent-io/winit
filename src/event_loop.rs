@@ -444,7 +444,8 @@ impl ActiveEventLoop {
     ///
     /// ## Platform-specific
     ///
-    /// - **iOS / Android / Wayland / x11 / Orbital:** Unsupported.
+    /// - **iOS / Wayland / x11 / Orbital:** Unsupported.
+    /// - **Android:** The night mode of the app's configuration.
     pub fn system_theme(&self) -> Option<Theme> {
         self.p.system_theme()
     }

@@ -42,4 +42,5 @@ changelog entry.
 
 ### Fixed
 
+- On Android, report the night mode as `Window::theme`, `ActiveEventLoop::system_theme` and `WindowEvent::ThemeChanged`.
 - On Android, exit the event loop when the `Activity` is destroyed, and allow a new one once it has been dropped.

@@ -1377,8 +1377,9 @@ impl Window {
     ///
     /// ## Platform-specific
     ///
-    /// - **iOS / Android / x11 / Orbital:** Unsupported.
+    /// - **iOS / x11 / Orbital:** Unsupported.
     /// - **Wayland:** Only returns theme overrides.
+    /// - **Android:** The night mode of the app's configuration.
     #[inline]
     pub fn theme(&self) -> Option<Theme> {
         let _span = tracing::debug_span!("winit::Window::theme",).entered();

@@ -34,6 +34,17 @@ pub(crate) use crate::icon::NoIcon as PlatformIcon;
 
 static HAS_FOCUS: AtomicBool = AtomicBool::new(true);
 
+/// The theme of the night mode in the app's configuration.
+fn theme(app: &AndroidApp) -> Option<Theme> {
+    use android_activity::ndk::configuration::UiModeNight;
+
+    match app.config().ui_mode_night() {
+        UiModeNight::Yes => Some(Theme::Dark),
+        UiModeNight::No => Some(Theme::Light),
+        _ => None,
+    }
+}
+
 /// Returns the minimum `Option<Duration>`, taking into account that `None`
 /// equates to an infinite timeout, not a zero timeout (so can't just use
 /// `Option::min`)
@@ -143,6 +154,8 @@ pub struct EventLoop<T: 'static> {
     cause: StartCause,
     ignore_volume_keys: bool,
     combining_accent: Option<char>,
+    // The theme of the last configuration.
+    theme: Option<Theme>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,6 +211,7 @@ impl<T: 'static> EventLoop<T> {
             pending_redraw: false,
             cause: StartCause::Init,
             ignore_volume_keys: attributes.ignore_volume_keys,
+            theme: theme(android_app),
             combining_accent: None,
         })
     }
@@ -267,6 +281,20 @@ impl<T: 'static> EventLoop<T> {
                             },
                         };
                         callback(event, self.window_target());
+                    }
+
+                    let theme = theme(&self.android_app);
+
+                    if theme != self.theme {
+                        self.theme = theme;
+
+                        if let Some(theme) = theme {
+                            let event = event::Event::WindowEvent {
+                                window_id: window::WindowId(WindowId),
+                                event: event::WindowEvent::ThemeChanged(theme),
+                            };
+                            callback(event, self.window_target());
+                        }
                     }
                 },
                 MainEvent::LowMemory => {
@@ -693,7 +721,7 @@ impl ActiveEventLoop {
 
     #[inline]
     pub fn system_theme(&self) -> Option<Theme> {
-        None
+        theme(&self.app)
     }
 
     #[cfg(feature = "rwh_06")]
@@ -1037,7 +1065,7 @@ impl Window {
     pub fn set_theme(&self, _theme: Option<Theme>) {}
 
     pub fn theme(&self) -> Option<Theme> {
-        None
+        theme(&self.app)
     }
 
     pub fn set_content_protected(&self, _protected: bool) {}

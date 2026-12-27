@@ -409,7 +409,8 @@ pub enum WindowEvent {
     ///
     /// ## Platform-specific
     ///
-    /// - **iOS / Android / X11 / Wayland / Orbital:** Unsupported.
+    /// - **iOS / X11 / Wayland / Orbital:** Unsupported.
+    /// - **Android:** On a configuration change of the night mode.
     ThemeChanged(Theme),
 
     /// The window has been occluded (completely hidden from view).
