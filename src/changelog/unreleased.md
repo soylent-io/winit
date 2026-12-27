@@ -39,3 +39,7 @@ The migration guide could reference other migration examples in the current
 changelog entry.
 
 ## Unreleased
+
+### Fixed
+
+- On Android, exit the event loop when the `Activity` is destroyed, and allow a new one once it has been dropped.
