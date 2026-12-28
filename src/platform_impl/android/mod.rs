@@ -202,6 +202,8 @@ pub struct EventLoop<T: 'static> {
     redraw_hold: Option<Instant>,
     // How long the last redraw took.
     frame_time: Duration,
+    // When the last key reached the event loop.
+    last_key: Option<Instant>,
 }
 
 /// How long a redraw waits for the next key of a burst. Android sends a
@@ -217,8 +219,8 @@ const IME_WAIT: Duration = Duration::from_millis(50);
 /// How long a key burst may hold back a redraw.
 const KEY_BURST: Duration = Duration::from_millis(100);
 
-/// The longest frame the waits scale with: a quarter of a frame between
-/// keys, a whole frame per burst.
+/// The longest frame the waits scale with, once keys come within a frame
+/// of each other: a quarter of a frame between keys, a whole frame per burst.
 const MAX_FRAME: Duration = Duration::from_millis(500);
 
 /// GameActivity's Java side finishes keys before the event loop sees them.
@@ -282,6 +284,7 @@ impl<T: 'static> EventLoop<T> {
             key_burst: None,
             redraw_hold: None,
             frame_time: Duration::ZERO,
+            last_key: None,
         })
     }
 
@@ -754,8 +757,17 @@ impl<T: 'static> EventLoop<T> {
     /// key to come back from the input method.
     fn hold_redraw(&mut self, in_ime: bool) {
         let now = Instant::now();
-        // A slow frame is worth a longer wait.
-        let frame = self.frame_time.min(MAX_FRAME);
+        let mut frame = self.frame_time.min(MAX_FRAME);
+
+        // A slow frame is worth a longer wait, but not for a lone key.
+        if !self.last_key.is_some_and(|key| now - key < frame) {
+            frame = Duration::ZERO;
+        }
+
+        if !in_ime {
+            self.last_key = Some(now);
+        }
+
         let burst_end = *self.key_burst.get_or_insert(now) + KEY_BURST.max(frame);
         let wait = if in_ime { IME_WAIT } else { KEY_WAIT }.max(frame / 4);
 
