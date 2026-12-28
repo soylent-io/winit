@@ -200,6 +200,8 @@ pub struct EventLoop<T: 'static> {
     key_burst: Option<Instant>,
     // Until when a pending redraw waits for the next key of the burst.
     redraw_hold: Option<Instant>,
+    // How long the last redraw took.
+    frame_time: Duration,
 }
 
 /// How long a redraw waits for the next key of a burst. Android sends a
@@ -214,6 +216,10 @@ const IME_WAIT: Duration = Duration::from_millis(50);
 
 /// How long a key burst may hold back a redraw.
 const KEY_BURST: Duration = Duration::from_millis(100);
+
+/// The longest frame the waits scale with: a quarter of a frame between
+/// keys, a whole frame per burst.
+const MAX_FRAME: Duration = Duration::from_millis(500);
 
 /// GameActivity's Java side finishes keys before the event loop sees them.
 const HOLDS_REDRAW: bool = cfg!(feature = "android-native-activity");
@@ -275,6 +281,7 @@ impl<T: 'static> EventLoop<T> {
             combining_accent: None,
             key_burst: None,
             redraw_hold: None,
+            frame_time: Duration::ZERO,
         })
     }
 
@@ -471,7 +478,9 @@ impl<T: 'static> EventLoop<T> {
                     window_id: window::WindowId(WindowId),
                     event: event::WindowEvent::RedrawRequested,
                 };
+                let frame_start = Instant::now();
                 callback(event, self.window_target());
+                self.frame_time = frame_start.elapsed();
             }
         }
 
@@ -745,8 +754,10 @@ impl<T: 'static> EventLoop<T> {
     /// key to come back from the input method.
     fn hold_redraw(&mut self, in_ime: bool) {
         let now = Instant::now();
-        let burst_end = *self.key_burst.get_or_insert(now) + KEY_BURST;
-        let wait = if in_ime { IME_WAIT } else { KEY_WAIT };
+        // A slow frame is worth a longer wait.
+        let frame = self.frame_time.min(MAX_FRAME);
+        let burst_end = *self.key_burst.get_or_insert(now) + KEY_BURST.max(frame);
+        let wait = if in_ime { IME_WAIT } else { KEY_WAIT }.max(frame / 4);
 
         self.redraw_hold = Some(burst_end.min(now + wait));
     }
