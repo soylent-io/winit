@@ -34,11 +34,51 @@ pub(crate) use crate::icon::NoIcon as PlatformIcon;
 
 static HAS_FOCUS: AtomicBool = AtomicBool::new(true);
 
-/// The theme of the night mode in the app's configuration.
+/// The theme of the night mode in the activity's configuration.
+///
+/// Reads the activity's `Resources`: the `AConfiguration` of its
+/// `AssetManager` keeps the night mode it was created with.
 fn theme(app: &AndroidApp) -> Option<Theme> {
     use android_activity::ndk::configuration::UiModeNight;
+    use jni::objects::JObject;
+    use jni::{jni_sig, jni_str, JavaVM};
 
-    match app.config().ui_mode_night() {
+    // `Configuration.UI_MODE_NIGHT_MASK` and `UI_MODE_NIGHT_SHIFT`.
+    const UI_MODE_NIGHT_MASK: i32 = 0x30;
+    const UI_MODE_NIGHT_SHIFT: i32 = 4;
+
+    // SAFETY: `AndroidApp` holds a valid `JavaVM` and a global reference to
+    // the activity.
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+
+    let ui_mode = vm.attach_current_thread(|env| -> jni::errors::Result<i32> {
+        // SAFETY: see above; the reference is borrowed and not deleted.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+
+        let resources = env
+            .call_method(
+                &activity,
+                jni_str!("getResources"),
+                jni_sig!("()Landroid/content/res/Resources;"),
+                &[],
+            )?
+            .l()?;
+        let config = env
+            .call_method(
+                &resources,
+                jni_str!("getConfiguration"),
+                jni_sig!("()Landroid/content/res/Configuration;"),
+                &[],
+            )?
+            .l()?;
+
+        env.get_field(&config, jni_str!("uiMode"), jni_sig!("I"))?.i()
+    });
+
+    let ui_mode =
+        ui_mode.inspect_err(|error| warn!("Failed to read the night mode: {error}")).ok()?;
+
+    match UiModeNight::from((ui_mode & UI_MODE_NIGHT_MASK) >> UI_MODE_NIGHT_SHIFT) {
         UiModeNight::Yes => Some(Theme::Dark),
         UiModeNight::No => Some(Theme::Light),
         _ => None,
