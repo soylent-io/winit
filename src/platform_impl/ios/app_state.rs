@@ -692,9 +692,9 @@ pub(crate) fn send_occluded_event_for_all_windows(application: &UIApplication, o
     let mtm = MainThreadMarker::from(application);
 
     let mut windows = shown_windows(application);
-    // Windows waiting for a scene are not shown when the app enters the foreground.
+    // Windows waiting for a scene stay occluded until one shows them.
     if occluded {
-        add_windows_without_scene(&mut windows);
+        windows.extend(scene::occlude_windows_without_scene());
     }
     let events: Vec<_> = windows
         .iter()

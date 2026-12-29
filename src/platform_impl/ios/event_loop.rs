@@ -276,7 +276,7 @@ impl<T: 'static> EventLoop<T> {
             unsafe { UISceneDidDisconnectNotification },
             move |notification| {
                 if let Some(scene) = application_scene(notification) {
-                    scene::scene_did_disconnect(&scene);
+                    scene::scene_did_disconnect(mtm, &scene);
                 }
             },
         );

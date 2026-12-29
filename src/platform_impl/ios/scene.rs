@@ -24,13 +24,19 @@ use super::window::WinitUIWindow;
 use crate::event::{Event, WindowEvent};
 use crate::window::WindowId as RootWindowId;
 
+/// A window that belongs to no scene, because none was connected when it was created, or because
+/// its scene disconnected. It is placed in the next scene that connects.
+struct Waiting {
+    window: Weak<WinitUIWindow>,
+    /// Whether it covered its disconnected scene, which its frame can't tell once that is gone. It
+    /// is then sized to the next scene.
+    covered_scene: bool,
+    /// Whether it was sent `Occluded(true)`, to send `Occluded(false)` once a scene shows it.
+    occluded: bool,
+}
+
 thread_local! {
-    /// Windows that belong to no scene, because none was connected when they were created, or
-    /// because their scene disconnected. They are placed in the next scene that connects, and
-    /// sized to it if they covered their screen or scene. Whether a window covered its
-    /// disconnected scene is kept, as the frame of a window without a scene can't tell.
-    static WINDOWS_WITHOUT_SCENE: RefCell<Vec<(Weak<WinitUIWindow>, bool)>> =
-        const { RefCell::new(Vec::new()) };
+    static WINDOWS_WITHOUT_SCENE: RefCell<Vec<Waiting>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Whether the application declares a `UIApplicationSceneManifest` in its `Info.plist`, and thus
@@ -83,32 +89,51 @@ pub(crate) fn available_bounds(scene: Option<&UIWindowScene>, screen: &UIScreen)
 
 /// Remembers `window`, created without a scene, to place it in the next scene that connects.
 pub(crate) fn add_window_without_scene(window: &WinitUIWindow) {
-    push_window_without_scene(window, false);
+    push_window_without_scene(window, false, false);
 }
 
-fn push_window_without_scene(window: &WinitUIWindow, covered_scene: bool) {
+fn push_window_without_scene(window: &WinitUIWindow, covered_scene: bool, occluded: bool) {
     WINDOWS_WITHOUT_SCENE.with(|windows| {
         let mut windows = windows.borrow_mut();
-        match windows.iter_mut().find(|(waiting, _)| waiting.load().as_deref() == Some(window)) {
-            Some((_, covered)) => *covered |= covered_scene,
-            None => windows.push((Weak::new(window), covered_scene)),
+        match windows.iter_mut().find(|waiting| waiting.window.load().as_deref() == Some(window)) {
+            Some(waiting) => {
+                waiting.covered_scene |= covered_scene;
+                waiting.occluded |= occluded;
+            },
+            None => windows.push(Waiting { window: Weak::new(window), covered_scene, occluded }),
         }
     });
 }
 
 /// The live windows waiting for a scene.
 pub(crate) fn windows_without_scene() -> Vec<Retained<WinitUIWindow>> {
-    WINDOWS_WITHOUT_SCENE
-        .with(|windows| windows.borrow().iter().filter_map(|(window, _)| window.load()).collect())
+    WINDOWS_WITHOUT_SCENE.with(|windows| {
+        windows.borrow().iter().filter_map(|waiting| waiting.window.load()).collect()
+    })
+}
+
+/// Marks the waiting windows as occluded, and returns those that weren't yet.
+pub(crate) fn occlude_windows_without_scene() -> Vec<Retained<WinitUIWindow>> {
+    WINDOWS_WITHOUT_SCENE.with(|windows| {
+        windows
+            .borrow_mut()
+            .iter_mut()
+            .filter(|waiting| !waiting.occluded)
+            .filter_map(|waiting| {
+                waiting.occluded = true;
+                waiting.window.load()
+            })
+            .collect()
+    })
 }
 
 pub(crate) fn scene_will_connect(mtm: MainThreadMarker, scene: &UIWindowScene) {
     let windows = WINDOWS_WITHOUT_SCENE.with(|windows| windows.take());
-    let mut shown = Vec::new();
-    for (window, covered_scene) in windows {
-        let Some(window) = window.load() else { continue };
+    let mut occluded = Vec::new();
+    for waiting in windows {
+        let Some(window) = waiting.window.load() else { continue };
         // The app may have made the window cover its screen while it waited.
-        let covers = covered_scene || is_covering(&window, None);
+        let covers = waiting.covered_scene || is_covering(&window, None);
         window.setWindowScene(Some(scene));
         // The new scene may differ in size.
         if covers {
@@ -117,29 +142,41 @@ pub(crate) fn scene_will_connect(mtm: MainThreadMarker, scene: &UIWindowScene) {
         // Winit shows its windows when creating them, but that has no effect without a scene.
         if !window.isHidden() {
             window.makeKeyAndVisible();
-            shown.push(window);
+        }
+        if waiting.occluded {
+            occluded.push(window);
         }
     }
 
-    // Waiting windows got `Occluded(true)` if the app went to the background meanwhile.
-    if UIApplication::sharedApplication(mtm).applicationState() != UIApplicationState::Background {
-        let events = shown.iter().map(|window| {
-            EventWrapper::StaticEvent(Event::WindowEvent {
-                window_id: RootWindowId(window.id()),
-                event: WindowEvent::Occluded(false),
-            })
-        });
-        app_state::handle_nonuser_events(mtm, events);
+    // In the background, `UIApplicationWillEnterForegroundNotification` unoccludes them later.
+    let application = UIApplication::sharedApplication(mtm);
+    if !occluded.is_empty() && application.applicationState() != UIApplicationState::Background {
+        send_occluded(mtm, &occluded, false);
     }
 }
 
-pub(crate) fn scene_did_disconnect(scene: &UIWindowScene) {
+pub(crate) fn scene_did_disconnect(mtm: MainThreadMarker, scene: &UIWindowScene) {
+    let mut windows = Vec::new();
     for window in scene.windows() {
         if let Ok(window) = window.downcast::<WinitUIWindow>() {
             let covers = is_covering(&window, Some(scene));
-            push_window_without_scene(&window, covers);
+            push_window_without_scene(&window, covers, true);
+            windows.push(window);
         }
     }
+    if !windows.is_empty() {
+        send_occluded(mtm, &windows, true);
+    }
+}
+
+fn send_occluded(mtm: MainThreadMarker, windows: &[Retained<WinitUIWindow>], occluded: bool) {
+    let events = windows.iter().map(|window| {
+        EventWrapper::StaticEvent(Event::WindowEvent {
+            window_id: RootWindowId(window.id()),
+            event: WindowEvent::Occluded(occluded),
+        })
+    });
+    app_state::handle_nonuser_events(mtm, events);
 }
 
 /// Whether `window` covers `scene`, or its screen.
