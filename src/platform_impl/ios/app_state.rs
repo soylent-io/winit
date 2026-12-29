@@ -670,7 +670,7 @@ fn handle_user_events(mtm: MainThreadMarker) {
     }
 }
 
-/// The winit windows that are on screen, so not those waiting for a scene.
+/// The winit windows in a connected scene, so not those waiting for one.
 fn shown_windows(application: &UIApplication) -> Vec<Retained<WinitUIWindow>> {
     #[allow(deprecated)]
     application
@@ -680,10 +680,23 @@ fn shown_windows(application: &UIApplication) -> Vec<Retained<WinitUIWindow>> {
         .collect()
 }
 
+fn add_windows_without_scene(windows: &mut Vec<Retained<WinitUIWindow>>) {
+    for window in scene::windows_without_scene() {
+        if !windows.contains(&window) {
+            windows.push(window);
+        }
+    }
+}
+
 pub(crate) fn send_occluded_event_for_all_windows(application: &UIApplication, occluded: bool) {
     let mtm = MainThreadMarker::from(application);
 
-    let events: Vec<_> = shown_windows(application)
+    let mut windows = shown_windows(application);
+    // Windows waiting for a scene are not shown when the app enters the foreground.
+    if occluded {
+        add_windows_without_scene(&mut windows);
+    }
+    let events: Vec<_> = windows
         .iter()
         .map(|window| {
             EventWrapper::StaticEvent(Event::WindowEvent {
@@ -733,11 +746,7 @@ pub(crate) fn terminated(application: &UIApplication) {
     let mtm = MainThreadMarker::from(application);
 
     let mut windows = shown_windows(application);
-    for window in scene::windows_without_scene() {
-        if !windows.contains(&window) {
-            windows.push(window);
-        }
-    }
+    add_windows_without_scene(&mut windows);
     let events: Vec<_> = windows
         .iter()
         .map(|window| {
