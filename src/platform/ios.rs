@@ -49,6 +49,41 @@
 //!
 //! Use start_winit_app inside your xcode's main function.
 //!
+//! ## Scene-based life cycle
+//!
+//! Applications built with the iOS 27 SDK must adopt UIKit's [scene-based life cycle][tn3187],
+//! otherwise they fail to launch. To adopt it, declare a `UIApplicationSceneManifest` in your
+//! `Info.plist`:
+//!
+//! ```xml
+//! <key>UIApplicationSceneManifest</key>
+//! <dict>
+//!     <key>UIApplicationSupportsMultipleScenes</key>
+//!     <false/>
+//!     <key>UISceneConfigurations</key>
+//!     <dict>
+//!         <key>UIWindowSceneSessionRoleApplication</key>
+//!         <array>
+//!             <dict>
+//!                 <key>UISceneConfigurationName</key>
+//!                 <string>Default</string>
+//!             </dict>
+//!         </array>
+//!     </dict>
+//! </dict>
+//! ```
+//!
+//! Winit doesn't need a scene delegate, but you may name your own with `UISceneDelegateClassName`.
+//!
+//! With the manifest, UIKit connects the application's window scene after launching, and windows
+//! are placed in that scene. Windows created while no scene is connected, and windows whose scene
+//! disconnected, are shown once a scene connects. Showing windows on other screens is not
+//! supported with scenes, as that would need a scene per screen; fullscreen requests for another
+//! screen use the scene's screen instead.
+//!
+//! Without the manifest, winit uses the application-based life cycle.
+//!
+//! [tn3187]: https://developer.apple.com/documentation/technotes/tn3187-migrating-to-the-uikit-scene-based-life-cycle
 //!
 //! ## App lifecycle and events
 //!

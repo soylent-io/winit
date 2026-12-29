@@ -13,14 +13,15 @@ use core_foundation::runloop::{
 };
 use objc2::rc::Retained;
 use objc2::{msg_send, ClassType};
-use objc2_foundation::{MainThreadMarker, NSNotificationCenter, NSObject};
+use objc2_foundation::{MainThreadMarker, NSNotification, NSNotificationCenter, NSObject};
 #[allow(deprecated)]
 use objc2_ui_kit::{
     UIApplication, UIApplicationDidBecomeActiveNotification,
     UIApplicationDidEnterBackgroundNotification, UIApplicationDidFinishLaunchingNotification,
     UIApplicationDidReceiveMemoryWarningNotification, UIApplicationMain,
     UIApplicationWillEnterForegroundNotification, UIApplicationWillResignActiveNotification,
-    UIApplicationWillTerminateNotification, UIDevice, UIScreen, UIUserInterfaceIdiom,
+    UIApplicationWillTerminateNotification, UIDevice, UISceneDidDisconnectNotification,
+    UISceneWillConnectNotification, UIScreen, UIUserInterfaceIdiom, UIWindowScene,
 };
 
 use crate::error::EventLoopError;
@@ -34,7 +35,7 @@ use crate::window::{CustomCursor, CustomCursorSource, Theme};
 
 use super::app_state::{send_occluded_event_for_all_windows, AppState, EventWrapper};
 use super::notification_center::create_observer;
-use super::{app_state, monitor, MonitorHandle};
+use super::{app_state, monitor, scene, MonitorHandle};
 
 #[derive(Debug)]
 pub struct ActiveEventLoop {
@@ -151,6 +152,8 @@ pub struct EventLoop<T: 'static> {
     _did_enter_background_observer: Retained<NSObject>,
     _will_terminate_observer: Retained<NSObject>,
     _did_receive_memory_warning_observer: Retained<NSObject>,
+    _scene_will_connect_observer: Retained<NSObject>,
+    _scene_did_disconnect_observer: Retained<NSObject>,
 }
 
 #[derive(Default, Debug, Copy, Clone, PartialEq, Eq, Hash)]
@@ -257,6 +260,27 @@ impl<T: 'static> EventLoop<T> {
             },
         );
 
+        let _scene_will_connect_observer = create_observer(
+            &center,
+            // `scene:willConnectToSession:options:`
+            unsafe { UISceneWillConnectNotification },
+            move |notification| {
+                if let Some(scene) = application_scene(notification) {
+                    scene::scene_will_connect(&scene);
+                }
+            },
+        );
+        let _scene_did_disconnect_observer = create_observer(
+            &center,
+            // `sceneDidDisconnect:`
+            unsafe { UISceneDidDisconnectNotification },
+            move |notification| {
+                if let Some(scene) = application_scene(notification) {
+                    scene::scene_did_disconnect(&scene);
+                }
+            },
+        );
+
         Ok(EventLoop {
             mtm,
             sender,
@@ -269,6 +293,8 @@ impl<T: 'static> EventLoop<T> {
             _did_enter_background_observer,
             _will_terminate_observer,
             _did_receive_memory_warning_observer,
+            _scene_will_connect_observer,
+            _scene_did_disconnect_observer,
         })
     }
 
@@ -327,6 +353,18 @@ impl<T: 'static> EventLoop<T> {
     pub fn window_target(&self) -> &RootActiveEventLoop {
         &self.window_target
     }
+}
+
+/// The scene a `UIScene` notification is about, if the application uses scenes and the scene
+/// shows the application's windows.
+fn application_scene(notification: &NSNotification) -> Option<Retained<UIWindowScene>> {
+    if !scene::uses_scenes() {
+        return None;
+    }
+    notification
+        .object()
+        .and_then(|scene| scene.downcast::<UIWindowScene>().ok())
+        .filter(|scene| scene::is_application_scene(scene))
 }
 
 // EventLoopExtIOS

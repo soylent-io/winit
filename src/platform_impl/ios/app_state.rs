@@ -22,6 +22,7 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::{UIApplication, UICoordinateSpace, UIView, UIWindow};
 
+use super::scene;
 use super::window::WinitUIWindow;
 use crate::dpi::PhysicalSize;
 use crate::event::{Event, InnerSizeWriter, StartCause, WindowEvent};
@@ -472,6 +473,13 @@ pub fn did_finish_launching(mtm: MainThreadMarker) {
     drop(this);
 
     for window in windows {
+        // With scenes, the window is placed in the scene that connects after launching, and
+        // shown then.
+        if scene::uses_scenes() {
+            window.makeKeyAndVisible();
+            continue;
+        }
+
         // Do a little screen dance here to account for windows being created before
         // `UIApplicationMain` is called. This fixes visual issues such as being
         // offcenter and sized incorrectly. Additionally, to fix orientation issues, we

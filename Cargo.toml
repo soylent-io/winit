@@ -184,6 +184,7 @@ version = "0.3"
 features = [
     "block2",
     "NSArray",
+    "NSBundle",
     "NSEnumerator",
     "NSGeometry",
     "NSObjCRuntime",
@@ -209,6 +210,9 @@ features = [
     "UIPinchGestureRecognizer",
     "UIResponder",
     "UIRotationGestureRecognizer",
+    "UIScene",
+    "UISceneDefinitions",
+    "UISceneSession",
     "UIScreen",
     "UIScreenMode",
     "UITapGestureRecognizer",
@@ -217,6 +221,7 @@ features = [
     "UIView",
     "UIViewController",
     "UIWindow",
+    "UIWindowScene",
 ]
 
 [target.'cfg(target_os = "windows")'.dependencies]

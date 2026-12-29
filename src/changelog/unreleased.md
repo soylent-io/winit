@@ -40,6 +40,12 @@ changelog entry.
 
 ## Unreleased
 
+### Added
+
+- On iOS, support UIKit's scene-based life cycle, which applications built with the iOS 27 SDK
+  must adopt to launch. It's used when the application's `Info.plist` declares a
+  `UIApplicationSceneManifest`, see the `platform::ios` documentation.
+
 ### Fixed
 
 - On Android, report the night mode as `Window::theme`, `ActiveEventLoop::system_theme` and `WindowEvent::ThemeChanged`.

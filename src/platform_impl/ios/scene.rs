@@ -1,0 +1,98 @@
+//! Support for UIKit's scene-based life cycle, after winit PR #4888.
+//!
+//! An application opts into it with a `UIApplicationSceneManifest` in its `Info.plist`, which
+//! applications built with the iOS 27 SDK must do. UIKit then connects a [`UIWindowScene`] after
+//! the application has finished launching, and only windows that belong to a scene are shown.
+//!
+//! Winit observes the scene notifications instead of providing a scene delegate, so that the
+//! application is free to name its own delegate in the manifest.
+
+use std::cell::RefCell;
+use std::sync::OnceLock;
+
+use objc2::rc::{Retained, Weak};
+use objc2::{msg_send, ClassType};
+use objc2_core_foundation::CGRect;
+use objc2_foundation::{ns_string, NSBundle, NSString};
+use objc2_ui_kit::{
+    UIApplication, UICoordinateSpace, UIScreen, UIWindowScene, UIWindowSceneSessionRoleApplication,
+};
+
+use super::window::WinitUIWindow;
+
+thread_local! {
+    /// Windows that belong to no scene, because none was connected when they were created, or
+    /// because their scene disconnected. They are placed in the next scene that connects.
+    static WINDOWS_WITHOUT_SCENE: RefCell<Vec<Weak<WinitUIWindow>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Whether the application declares a `UIApplicationSceneManifest` in its `Info.plist`, and thus
+/// uses the scene-based life cycle.
+pub(crate) fn uses_scenes() -> bool {
+    static USES_SCENES: OnceLock<bool> = OnceLock::new();
+    *USES_SCENES.get_or_init(|| {
+        NSBundle::mainBundle()
+            .objectForInfoDictionaryKey(ns_string!("UIApplicationSceneManifest"))
+            .is_some()
+    })
+}
+
+/// The connected scene that new windows are placed in, if the application uses scenes.
+pub(crate) fn application_scene() -> Option<Retained<UIWindowScene>> {
+    if !uses_scenes() {
+        return None;
+    }
+    // Nil before `UIApplicationMain`, when no scene is connected yet.
+    let application: Option<Retained<UIApplication>> =
+        unsafe { msg_send![UIApplication::class(), sharedApplication] };
+    application?
+        .connectedScenes()
+        .iter()
+        .filter_map(|scene| scene.downcast::<UIWindowScene>().ok())
+        .find(|scene| is_application_scene(scene))
+}
+
+/// Whether `scene` shows the application's windows.
+///
+/// The system may connect scenes of its own, for example an iOS application running on macOS gets
+/// one with the role `FUWindowSceneSessionRoleSystemUI`. Windows placed in those never appear.
+pub(crate) fn is_application_scene(scene: &UIWindowScene) -> bool {
+    let application_role: &NSString = unsafe { UIWindowSceneSessionRoleApplication };
+    *scene.session().role() == *application_role
+}
+
+/// The area that a window in `scene`, or on `screen` without scenes, can cover. A scene may be
+/// smaller than its screen, for example in Split View or Stage Manager.
+pub(crate) fn available_bounds(scene: Option<&UIWindowScene>, screen: &UIScreen) -> CGRect {
+    match scene {
+        // `effectiveGeometry` needs iOS 16.
+        #[allow(deprecated)]
+        Some(scene) => scene.coordinateSpace().bounds(),
+        None => screen.bounds(),
+    }
+}
+
+/// Remembers `window` to place it in the next scene that connects.
+pub(crate) fn add_window_without_scene(window: &WinitUIWindow) {
+    WINDOWS_WITHOUT_SCENE.with(|windows| windows.borrow_mut().push(Weak::new(window)));
+}
+
+pub(crate) fn scene_will_connect(scene: &UIWindowScene) {
+    let windows = WINDOWS_WITHOUT_SCENE.with(|windows| windows.take());
+    for window in windows.iter().filter_map(Weak::load) {
+        window.setWindowScene(Some(scene));
+        // Winit shows its windows when creating them, but that has no effect without a scene.
+        if !window.isHidden() {
+            window.makeKeyAndVisible();
+        }
+    }
+}
+
+pub(crate) fn scene_did_disconnect(scene: &UIWindowScene) {
+    for window in scene.windows() {
+        if let Ok(window) = window.downcast::<WinitUIWindow>() {
+            add_window_without_scene(&window);
+        }
+    }
+}
