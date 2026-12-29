@@ -164,7 +164,9 @@ pub(crate) fn scene_did_disconnect(mtm: MainThreadMarker, scene: &UIWindowScene)
             windows.push(window);
         }
     }
-    if !windows.is_empty() {
+    // In the background, `UIApplicationDidEnterBackgroundNotification` occluded them already.
+    let application = UIApplication::sharedApplication(mtm);
+    if !windows.is_empty() && application.applicationState() != UIApplicationState::Background {
         send_occluded(mtm, &windows, true);
     }
 }

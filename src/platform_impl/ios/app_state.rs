@@ -694,7 +694,11 @@ pub(crate) fn send_occluded_event_for_all_windows(application: &UIApplication, o
     let mut windows = shown_windows(application);
     // Windows waiting for a scene stay occluded until one shows them.
     if occluded {
-        windows.extend(scene::occlude_windows_without_scene());
+        for window in scene::occlude_windows_without_scene() {
+            if !windows.contains(&window) {
+                windows.push(window);
+            }
+        }
     }
     let events: Vec<_> = windows
         .iter()
