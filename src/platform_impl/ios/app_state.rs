@@ -139,8 +139,10 @@ pub(crate) struct AppState {
     app_state: Option<AppStateImpl>,
     control_flow: ControlFlow,
     waker: EventLoopWaker,
-    /// Redraws requested while processing redraws or waiting, for the next iteration.
+    /// Redraws requested while processing redraws, drawing or waiting, for the next iteration.
     pending_gpu_redraws: HashSet<Retained<WinitUIWindow>>,
+    /// Whether `drawRect:` runs, during which UIKit ignores `setNeedsDisplay`.
+    drawing: bool,
 }
 
 impl AppState {
@@ -167,6 +169,7 @@ impl AppState {
                     control_flow: ControlFlow::default(),
                     waker,
                     pending_gpu_redraws: HashSet::new(),
+                    drawing: false,
                 });
             }
             init_guard(&mut guard);
@@ -453,6 +456,32 @@ pub(crate) fn queue_gl_or_metal_redraw(mtm: MainThreadMarker, window: Retained<W
         None => bug!("`AppState` previously failed a state transition"),
     };
     let _ = queued_gpu_redraws.insert(window);
+}
+
+/// Sends `RedrawRequested` from `drawRect:`.
+pub(crate) fn handle_draw_rect(mtm: MainThreadMarker, window: &WinitUIWindow) {
+    AppState::get_mut(mtm).drawing = true;
+    handle_nonuser_event(
+        mtm,
+        EventWrapper::StaticEvent(Event::WindowEvent {
+            window_id: RootWindowId(window.id()),
+            event: WindowEvent::RedrawRequested,
+        }),
+    );
+    AppState::get_mut(mtm).drawing = false;
+}
+
+/// Redraws a view that UIKit draws, through `drawRect:`.
+pub(crate) fn queue_redraw(mtm: MainThreadMarker, window: Retained<WinitUIWindow>, view: &UIView) {
+    let mut this = AppState::get_mut(mtm);
+    if this.drawing {
+        // Sent in the next iteration, without `drawRect:`.
+        let _ = this.pending_gpu_redraws.insert(window);
+        this.waker.start();
+    } else {
+        drop(this);
+        view.setNeedsDisplay();
+    }
 }
 
 pub(crate) fn will_launch(mtm: MainThreadMarker, queued_handler: EventLoopHandler) {

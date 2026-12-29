@@ -46,13 +46,7 @@ define_class!(
         fn draw_rect(&self, rect: CGRect) {
             let mtm = MainThreadMarker::new().unwrap();
             let window = self.window().unwrap();
-            app_state::handle_nonuser_event(
-                mtm,
-                EventWrapper::StaticEvent(Event::WindowEvent {
-                    window_id: RootWindowId(window.id()),
-                    event: WindowEvent::RedrawRequested,
-                }),
-            );
+            app_state::handle_draw_rect(mtm, &window);
             let _: () = unsafe { msg_send![super(self), drawRect: rect] };
         }
 
