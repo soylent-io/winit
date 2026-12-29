@@ -13,12 +13,16 @@ use std::sync::OnceLock;
 use objc2::rc::{Retained, Weak};
 use objc2::{msg_send, ClassType};
 use objc2_core_foundation::CGRect;
-use objc2_foundation::{ns_string, NSBundle, NSString};
+use objc2_foundation::{ns_string, MainThreadMarker, NSBundle, NSString};
 use objc2_ui_kit::{
-    UIApplication, UICoordinateSpace, UIScreen, UIWindowScene, UIWindowSceneSessionRoleApplication,
+    UIApplication, UIApplicationState, UICoordinateSpace, UIScreen, UIWindowScene,
+    UIWindowSceneSessionRoleApplication,
 };
 
+use super::app_state::{self, EventWrapper};
 use super::window::WinitUIWindow;
+use crate::event::{Event, WindowEvent};
+use crate::window::WindowId as RootWindowId;
 
 thread_local! {
     /// Windows that belong to no scene, because none was connected when they were created, or
@@ -85,8 +89,9 @@ pub(crate) fn add_window_without_scene(window: &WinitUIWindow) {
 fn push_window_without_scene(window: &WinitUIWindow, covered_scene: bool) {
     WINDOWS_WITHOUT_SCENE.with(|windows| {
         let mut windows = windows.borrow_mut();
-        if !windows.iter().any(|(waiting, _)| waiting.load().as_deref() == Some(window)) {
-            windows.push((Weak::new(window), covered_scene));
+        match windows.iter_mut().find(|(waiting, _)| waiting.load().as_deref() == Some(window)) {
+            Some((_, covered)) => *covered |= covered_scene,
+            None => windows.push((Weak::new(window), covered_scene)),
         }
     });
 }
@@ -97,11 +102,12 @@ pub(crate) fn windows_without_scene() -> Vec<Retained<WinitUIWindow>> {
         .with(|windows| windows.borrow().iter().filter_map(|(window, _)| window.load()).collect())
 }
 
-pub(crate) fn scene_will_connect(scene: &UIWindowScene) {
+pub(crate) fn scene_will_connect(mtm: MainThreadMarker, scene: &UIWindowScene) {
     let windows = WINDOWS_WITHOUT_SCENE.with(|windows| windows.take());
+    let mut shown = Vec::new();
     for (window, covered_scene) in windows {
         let Some(window) = window.load() else { continue };
-        // The app may have resized the window while it waited.
+        // The app may have made the window cover its screen while it waited.
         let covers = covered_scene || is_covering(&window, None);
         window.setWindowScene(Some(scene));
         // The new scene may differ in size.
@@ -111,7 +117,19 @@ pub(crate) fn scene_will_connect(scene: &UIWindowScene) {
         // Winit shows its windows when creating them, but that has no effect without a scene.
         if !window.isHidden() {
             window.makeKeyAndVisible();
+            shown.push(window);
         }
+    }
+
+    // Waiting windows got `Occluded(true)` if the app went to the background meanwhile.
+    if UIApplication::sharedApplication(mtm).applicationState() != UIApplicationState::Background {
+        let events = shown.iter().map(|window| {
+            EventWrapper::StaticEvent(Event::WindowEvent {
+                window_id: RootWindowId(window.id()),
+                event: WindowEvent::Occluded(false),
+            })
+        });
+        app_state::handle_nonuser_events(mtm, events);
     }
 }
 

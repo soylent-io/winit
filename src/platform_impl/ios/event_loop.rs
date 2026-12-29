@@ -266,7 +266,7 @@ impl<T: 'static> EventLoop<T> {
             unsafe { UISceneWillConnectNotification },
             move |notification| {
                 if let Some(scene) = application_scene(notification) {
-                    scene::scene_will_connect(&scene);
+                    scene::scene_will_connect(mtm, &scene);
                 }
             },
         );
