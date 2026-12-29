@@ -473,31 +473,28 @@ pub fn did_finish_launching(mtm: MainThreadMarker) {
     drop(this);
 
     for window in windows {
-        // With scenes, the window is placed in the scene that connects after launching, and
-        // shown then.
-        if scene::uses_scenes() {
-            window.makeKeyAndVisible();
-            continue;
+        // With scenes, the window is placed in the scene that connects after launching.
+        if !scene::uses_scenes() {
+            // Do a little screen dance here to account for windows being created before
+            // `UIApplicationMain` is called. This fixes visual issues such as being
+            // offcenter and sized incorrectly. Additionally, to fix orientation issues, we
+            // gotta reset the `rootViewController`.
+            //
+            // relevant iOS log:
+            // ```
+            // [ApplicationLifecycle] Windows were created before application initialization
+            // completed. This may result in incorrect visual appearance.
+            // ```
+            let screen = window.screen();
+            let _: () = unsafe { msg_send![&window, setScreen: ptr::null::<AnyObject>()] };
+            window.setScreen(&screen);
+
+            let controller = window.rootViewController();
+            window.setRootViewController(None);
+            window.setRootViewController(controller.as_deref());
         }
 
-        // Do a little screen dance here to account for windows being created before
-        // `UIApplicationMain` is called. This fixes visual issues such as being
-        // offcenter and sized incorrectly. Additionally, to fix orientation issues, we
-        // gotta reset the `rootViewController`.
-        //
-        // relevant iOS log:
-        // ```
-        // [ApplicationLifecycle] Windows were created before application initialization
-        // completed. This may result in incorrect visual appearance.
-        // ```
-        let screen = window.screen();
-        let _: () = unsafe { msg_send![&window, setScreen: ptr::null::<AnyObject>()] };
-        window.setScreen(&screen);
-
-        let controller = window.rootViewController();
-        window.setRootViewController(None);
-        window.setRootViewController(controller.as_deref());
-
+        // Unhides the window, so that a connecting scene shows it.
         window.makeKeyAndVisible();
     }
 

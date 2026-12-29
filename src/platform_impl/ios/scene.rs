@@ -29,6 +29,8 @@ thread_local! {
 
 /// Whether the application declares a `UIApplicationSceneManifest` in its `Info.plist`, and thus
 /// uses the scene-based life cycle.
+///
+/// Without it, UIKit still places windows in a scene it manages itself, which winit leaves alone.
 pub(crate) fn uses_scenes() -> bool {
     static USES_SCENES: OnceLock<bool> = OnceLock::new();
     *USES_SCENES.get_or_init(|| {
