@@ -426,9 +426,9 @@ pub enum WindowEvent {
     /// [`applicationWillEnterForeground`] callback which means the application should start
     /// preparing its data. The `Occluded(true)` event is emitted in response to an
     /// [`applicationDidEnterBackground`] callback which means the application should free
-    /// resources (according to the [iOS application lifecycle]). With scenes, a window also gets
-    /// `Occluded(true)` when its scene disconnects, and `Occluded(false)` when a new scene shows
-    /// it.
+    /// resources (according to the [iOS application lifecycle]). With scenes, while the app is in
+    /// the foreground, a window also gets `Occluded(true)` when its scene disconnects, and
+    /// `Occluded(false)` when a new scene shows it after that.
     ///
     /// [`applicationWillEnterForeground`]: https://developer.apple.com/documentation/uikit/uiapplicationdelegate/1623076-applicationwillenterforeground
     /// [`applicationDidEnterBackground`]: https://developer.apple.com/documentation/uikit/uiapplicationdelegate/1622997-applicationdidenterbackground

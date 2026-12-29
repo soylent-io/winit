@@ -691,14 +691,14 @@ fn add_windows_without_scene(windows: &mut Vec<Retained<WinitUIWindow>>) {
 pub(crate) fn send_occluded_event_for_all_windows(application: &UIApplication, occluded: bool) {
     let mtm = MainThreadMarker::from(application);
 
+    scene::set_app_occluded(occluded);
+    // UIKit may still list windows whose scene disconnected.
+    let waiting = scene::windows_without_scene();
     let mut windows = shown_windows(application);
+    windows.retain(|window| !waiting.contains(window));
     // Windows waiting for a scene stay occluded until one shows them.
     if occluded {
-        for window in scene::occlude_windows_without_scene() {
-            if !windows.contains(&window) {
-                windows.push(window);
-            }
-        }
+        windows.extend(scene::occlude_windows_without_scene());
     }
     let events: Vec<_> = windows
         .iter()

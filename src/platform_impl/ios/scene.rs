@@ -7,7 +7,7 @@
 //! Winit observes the scene notifications instead of providing a scene delegate, so that the
 //! application is free to name its own delegate in the manifest.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
 use objc2::rc::{Retained, Weak};
@@ -15,7 +15,7 @@ use objc2::{msg_send, ClassType};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{ns_string, MainThreadMarker, NSBundle, NSString};
 use objc2_ui_kit::{
-    UIApplication, UIApplicationState, UICoordinateSpace, UIScreen, UIWindowScene,
+    UIApplication, UICoordinateSpace, UIScreen, UIWindowScene,
     UIWindowSceneSessionRoleApplication,
 };
 
@@ -37,6 +37,13 @@ struct Waiting {
 
 thread_local! {
     static WINDOWS_WITHOUT_SCENE: RefCell<Vec<Waiting>> = const { RefCell::new(Vec::new()) };
+    /// Whether the shown windows were last sent `Occluded(true)`.
+    static APP_OCCLUDED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Records what the shown windows were last sent, for windows that change scenes.
+pub(crate) fn set_app_occluded(occluded: bool) {
+    APP_OCCLUDED.with(|app_occluded| app_occluded.set(occluded));
 }
 
 /// Whether the application declares a `UIApplicationSceneManifest` in its `Info.plist`, and thus
@@ -95,6 +102,7 @@ pub(crate) fn add_window_without_scene(window: &WinitUIWindow) {
 fn push_window_without_scene(window: &WinitUIWindow, covered_scene: bool, occluded: bool) {
     WINDOWS_WITHOUT_SCENE.with(|windows| {
         let mut windows = windows.borrow_mut();
+        windows.retain(|waiting| waiting.window.load().is_some());
         match windows.iter_mut().find(|waiting| waiting.window.load().as_deref() == Some(window)) {
             Some(waiting) => {
                 waiting.covered_scene |= covered_scene;
@@ -115,8 +123,9 @@ pub(crate) fn windows_without_scene() -> Vec<Retained<WinitUIWindow>> {
 /// Marks the waiting windows as occluded, and returns those that weren't yet.
 pub(crate) fn occlude_windows_without_scene() -> Vec<Retained<WinitUIWindow>> {
     WINDOWS_WITHOUT_SCENE.with(|windows| {
+        let mut windows = windows.borrow_mut();
+        windows.retain(|waiting| waiting.window.load().is_some());
         windows
-            .borrow_mut()
             .iter_mut()
             .filter(|waiting| !waiting.occluded)
             .filter_map(|waiting| {
@@ -148,9 +157,8 @@ pub(crate) fn scene_will_connect(mtm: MainThreadMarker, scene: &UIWindowScene) {
         }
     }
 
-    // In the background, `UIApplicationWillEnterForegroundNotification` unoccludes them later.
-    let application = UIApplication::sharedApplication(mtm);
-    if !occluded.is_empty() && application.applicationState() != UIApplicationState::Background {
+    // Otherwise `UIApplicationWillEnterForegroundNotification` unoccludes them later.
+    if !occluded.is_empty() && !APP_OCCLUDED.with(Cell::get) {
         send_occluded(mtm, &occluded, false);
     }
 }
@@ -164,9 +172,8 @@ pub(crate) fn scene_did_disconnect(mtm: MainThreadMarker, scene: &UIWindowScene)
             windows.push(window);
         }
     }
-    // In the background, `UIApplicationDidEnterBackgroundNotification` occluded them already.
-    let application = UIApplication::sharedApplication(mtm);
-    if !windows.is_empty() && application.applicationState() != UIApplicationState::Background {
+    // Otherwise `UIApplicationDidEnterBackgroundNotification` occluded them already.
+    if !windows.is_empty() && !APP_OCCLUDED.with(Cell::get) {
         send_occluded(mtm, &windows, true);
     }
 }
