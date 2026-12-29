@@ -139,6 +139,8 @@ pub(crate) struct AppState {
     app_state: Option<AppStateImpl>,
     control_flow: ControlFlow,
     waker: EventLoopWaker,
+    /// Redraws requested while processing redraws or waiting, for the next iteration.
+    pending_gpu_redraws: HashSet<Retained<WinitUIWindow>>,
 }
 
 impl AppState {
@@ -164,6 +166,7 @@ impl AppState {
                     }),
                     control_flow: ControlFlow::default(),
                     waker,
+                    pending_gpu_redraws: HashSet::new(),
                 });
             }
             init_guard(&mut guard);
@@ -289,9 +292,10 @@ impl AppState {
             s => bug!("`EventHandler` unexpectedly woke up {:?}", s),
         };
 
+        let queued_gpu_redraws = mem::take(&mut self.pending_gpu_redraws);
         self.set_state(AppStateImpl::ProcessingEvents {
             handler,
-            queued_gpu_redraws: Default::default(),
+            queued_gpu_redraws,
             active_control_flow: self.control_flow,
         });
         Some(event)
@@ -364,41 +368,32 @@ impl AppState {
         if !self.has_launched() || self.has_terminated() {
             return;
         }
-        let (waiting_handler, old) = match self.take_state() {
-            AppStateImpl::ProcessingRedraws { handler, active_control_flow } => {
-                (handler, active_control_flow)
-            },
+        let waiting_handler = match self.take_state() {
+            AppStateImpl::ProcessingRedraws { handler, .. } => handler,
             s => bug!("unexpected state {:?}", s),
         };
 
-        let new = self.control_flow;
-        match (old, new) {
-            (ControlFlow::Wait, ControlFlow::Wait) => {
+        match self.control_flow {
+            ControlFlow::Wait => {
                 let start = Instant::now();
                 self.set_state(AppStateImpl::Waiting { waiting_handler, start });
                 self.waker.stop()
             },
-            (ControlFlow::WaitUntil(old_instant), ControlFlow::WaitUntil(new_instant))
-                if old_instant == new_instant =>
-            {
+            // Re-armed every time, as the timer repeats once it fired.
+            ControlFlow::WaitUntil(instant) => {
                 let start = Instant::now();
                 self.set_state(AppStateImpl::Waiting { waiting_handler, start });
-            },
-            (_, ControlFlow::Wait) => {
-                let start = Instant::now();
-                self.set_state(AppStateImpl::Waiting { waiting_handler, start });
-                self.waker.stop()
-            },
-            (_, ControlFlow::WaitUntil(new_instant)) => {
-                let start = Instant::now();
-                self.set_state(AppStateImpl::Waiting { waiting_handler, start });
-                self.waker.start_at(new_instant)
+                self.waker.start_at(instant)
             },
             // Unlike on macOS, handle Poll to Poll transition here to call the waker
-            (_, ControlFlow::Poll) => {
+            ControlFlow::Poll => {
                 self.set_state(AppStateImpl::PollFinished { waiting_handler });
                 self.waker.start()
             },
+        }
+        // A redraw requested while processing redraws waits for the next iteration.
+        if !self.pending_gpu_redraws.is_empty() {
+            self.waker.start()
         }
     }
 
@@ -440,20 +435,24 @@ pub(crate) fn set_key_window(mtm: MainThreadMarker, window: &Retained<WinitUIWin
 
 pub(crate) fn queue_gl_or_metal_redraw(mtm: MainThreadMarker, window: Retained<WinitUIWindow>) {
     let mut this = AppState::get_mut(mtm);
-    match this.state_mut() {
-        &mut AppStateImpl::NotLaunched { ref mut queued_gpu_redraws, .. }
-        | &mut AppStateImpl::Launching { ref mut queued_gpu_redraws, .. }
-        | &mut AppStateImpl::ProcessingEvents { ref mut queued_gpu_redraws, .. }
-        | &mut AppStateImpl::InUserCallback { ref mut queued_gpu_redraws, .. } => {
-            let _ = queued_gpu_redraws.insert(window);
+    let this = &mut *this;
+    let queued_gpu_redraws = match &mut this.app_state {
+        Some(AppStateImpl::NotLaunched { queued_gpu_redraws, .. })
+        | Some(AppStateImpl::Launching { queued_gpu_redraws, .. })
+        | Some(AppStateImpl::ProcessingEvents { queued_gpu_redraws, .. })
+        | Some(AppStateImpl::InUserCallback { queued_gpu_redraws, .. }) => queued_gpu_redraws,
+        // `events_cleared_transition` wakes the run loop for it.
+        Some(AppStateImpl::ProcessingRedraws { .. }) => &mut this.pending_gpu_redraws,
+        Some(AppStateImpl::Waiting { .. }) | Some(AppStateImpl::PollFinished { .. }) => {
+            this.waker.start();
+            &mut this.pending_gpu_redraws
         },
-        s @ &mut AppStateImpl::ProcessingRedraws { .. }
-        | s @ &mut AppStateImpl::Waiting { .. }
-        | s @ &mut AppStateImpl::PollFinished { .. } => bug!("unexpected state {:?}", s),
-        &mut AppStateImpl::Terminated => {
+        Some(AppStateImpl::Terminated) => {
             panic!("Attempt to create a `Window` after the app has terminated")
         },
-    }
+        None => bug!("`AppState` previously failed a state transition"),
+    };
+    let _ = queued_gpu_redraws.insert(window);
 }
 
 pub(crate) fn will_launch(mtm: MainThreadMarker, queued_handler: EventLoopHandler) {
@@ -583,10 +582,7 @@ pub(crate) fn handle_nonuser_events<I: IntoIterator<Item = EventWrapper>>(
                 _ => unreachable!(),
             };
             this.app_state = Some(if processing_redraws {
-                bug_assert!(
-                    queued_gpu_redraws.is_empty(),
-                    "redraw queued while processing redraws"
-                );
+                this.pending_gpu_redraws.extend(queued_gpu_redraws);
                 AppStateImpl::ProcessingRedraws { handler, active_control_flow }
             } else {
                 AppStateImpl::ProcessingEvents { handler, queued_gpu_redraws, active_control_flow }
