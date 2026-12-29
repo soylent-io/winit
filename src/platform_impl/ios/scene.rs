@@ -22,8 +22,9 @@ use super::window::WinitUIWindow;
 
 thread_local! {
     /// Windows that belong to no scene, because none was connected when they were created, or
-    /// because their scene disconnected. They are placed in the next scene that connects.
-    static WINDOWS_WITHOUT_SCENE: RefCell<Vec<Weak<WinitUIWindow>>> =
+    /// because their scene disconnected. They are placed in the next scene that connects, and
+    /// sized to it if they covered their screen or scene.
+    static WINDOWS_WITHOUT_SCENE: RefCell<Vec<(Weak<WinitUIWindow>, bool)>> =
         const { RefCell::new(Vec::new()) };
 }
 
@@ -75,23 +76,29 @@ pub(crate) fn available_bounds(scene: Option<&UIWindowScene>, screen: &UIScreen)
     }
 }
 
-/// Remembers `window` to place it in the next scene that connects.
+/// Remembers `window`, created without a scene, to place it in the next scene that connects.
 pub(crate) fn add_window_without_scene(window: &WinitUIWindow) {
-    WINDOWS_WITHOUT_SCENE.with(|windows| windows.borrow_mut().push(Weak::new(window)));
+    let covers = window.frame() == window.screen().bounds();
+    push_window_without_scene(window, covers);
+}
+
+fn push_window_without_scene(window: &WinitUIWindow, covers: bool) {
+    WINDOWS_WITHOUT_SCENE.with(|windows| windows.borrow_mut().push((Weak::new(window), covers)));
 }
 
 /// The live windows waiting for a scene.
 pub(crate) fn windows_without_scene() -> Vec<Retained<WinitUIWindow>> {
-    WINDOWS_WITHOUT_SCENE.with(|windows| windows.borrow().iter().filter_map(Weak::load).collect())
+    WINDOWS_WITHOUT_SCENE
+        .with(|windows| windows.borrow().iter().filter_map(|(window, _)| window.load()).collect())
 }
 
 pub(crate) fn scene_will_connect(scene: &UIWindowScene) {
     let windows = WINDOWS_WITHOUT_SCENE.with(|windows| windows.take());
-    for window in windows.iter().filter_map(Weak::load) {
-        // A window sized to its screen covers the scene instead, which may be smaller.
-        let covers_screen = window.frame() == window.screen().bounds();
+    for (window, covers) in windows {
+        let Some(window) = window.load() else { continue };
         window.setWindowScene(Some(scene));
-        if covers_screen {
+        // The new scene may differ in size.
+        if covers {
             window.setFrame(available_bounds(Some(scene), &scene.screen()));
         }
         // Winit shows its windows when creating them, but that has no effect without a scene.
@@ -102,9 +109,10 @@ pub(crate) fn scene_will_connect(scene: &UIWindowScene) {
 }
 
 pub(crate) fn scene_did_disconnect(scene: &UIWindowScene) {
+    let bounds = available_bounds(Some(scene), &scene.screen());
     for window in scene.windows() {
         if let Ok(window) = window.downcast::<WinitUIWindow>() {
-            add_window_without_scene(&window);
+            push_window_without_scene(&window, window.frame() == bounds);
         }
     }
 }
