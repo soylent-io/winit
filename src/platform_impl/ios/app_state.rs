@@ -15,12 +15,12 @@ use core_foundation::runloop::{
 };
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{msg_send, sel, ClassType};
+use objc2::{msg_send, sel};
 use objc2_core_foundation::{CGRect, CGSize};
 use objc2_foundation::{
     MainThreadMarker, NSInteger, NSObjectProtocol, NSOperatingSystemVersion, NSProcessInfo,
 };
-use objc2_ui_kit::{UIApplication, UICoordinateSpace, UIView, UIWindow};
+use objc2_ui_kit::{UIApplication, UICoordinateSpace, UIView};
 
 use super::scene;
 use super::window::WinitUIWindow;
@@ -670,25 +670,34 @@ fn handle_user_events(mtm: MainThreadMarker) {
     }
 }
 
+/// The winit windows, including those waiting for a scene.
+fn winit_windows(application: &UIApplication) -> Vec<Retained<WinitUIWindow>> {
+    #[allow(deprecated)]
+    let mut windows: Vec<_> = application
+        .windows()
+        .into_iter()
+        .filter_map(|window| window.downcast::<WinitUIWindow>().ok())
+        .collect();
+    for window in scene::windows_without_scene() {
+        if !windows.contains(&window) {
+            windows.push(window);
+        }
+    }
+    windows
+}
+
 pub(crate) fn send_occluded_event_for_all_windows(application: &UIApplication, occluded: bool) {
     let mtm = MainThreadMarker::from(application);
 
-    let mut events = Vec::new();
-    #[allow(deprecated)]
-    for window in application.windows().iter() {
-        if window.isKindOfClass(WinitUIWindow::class()) {
-            // SAFETY: We just checked that the window is a `winit` window
-            let window = unsafe {
-                let ptr: *const UIWindow = &*window;
-                let ptr: *const WinitUIWindow = ptr.cast();
-                &*ptr
-            };
-            events.push(EventWrapper::StaticEvent(Event::WindowEvent {
+    let events: Vec<_> = winit_windows(application)
+        .iter()
+        .map(|window| {
+            EventWrapper::StaticEvent(Event::WindowEvent {
                 window_id: RootWindowId(window.id()),
                 event: WindowEvent::Occluded(occluded),
-            }));
-        }
-    }
+            })
+        })
+        .collect();
     handle_nonuser_events(mtm, events);
 }
 
@@ -729,22 +738,15 @@ pub fn handle_events_cleared(mtm: MainThreadMarker) {
 pub(crate) fn terminated(application: &UIApplication) {
     let mtm = MainThreadMarker::from(application);
 
-    let mut events = Vec::new();
-    #[allow(deprecated)]
-    for window in application.windows().iter() {
-        if window.isKindOfClass(WinitUIWindow::class()) {
-            // SAFETY: We just checked that the window is a `winit` window
-            let window = unsafe {
-                let ptr: *const UIWindow = &*window;
-                let ptr: *const WinitUIWindow = ptr.cast();
-                &*ptr
-            };
-            events.push(EventWrapper::StaticEvent(Event::WindowEvent {
+    let events: Vec<_> = winit_windows(application)
+        .iter()
+        .map(|window| {
+            EventWrapper::StaticEvent(Event::WindowEvent {
                 window_id: RootWindowId(window.id()),
                 event: WindowEvent::Destroyed,
-            }));
-        }
-    }
+            })
+        })
+        .collect();
     handle_nonuser_events(mtm, events);
 
     let mut this = AppState::get_mut(mtm);

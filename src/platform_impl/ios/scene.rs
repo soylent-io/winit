@@ -80,10 +80,20 @@ pub(crate) fn add_window_without_scene(window: &WinitUIWindow) {
     WINDOWS_WITHOUT_SCENE.with(|windows| windows.borrow_mut().push(Weak::new(window)));
 }
 
+/// The live windows waiting for a scene.
+pub(crate) fn windows_without_scene() -> Vec<Retained<WinitUIWindow>> {
+    WINDOWS_WITHOUT_SCENE.with(|windows| windows.borrow().iter().filter_map(Weak::load).collect())
+}
+
 pub(crate) fn scene_will_connect(scene: &UIWindowScene) {
     let windows = WINDOWS_WITHOUT_SCENE.with(|windows| windows.take());
     for window in windows.iter().filter_map(Weak::load) {
+        // A window sized to its screen covers the scene instead, which may be smaller.
+        let covers_screen = window.frame() == window.screen().bounds();
         window.setWindowScene(Some(scene));
+        if covers_screen {
+            window.setFrame(available_bounds(Some(scene), &scene.screen()));
+        }
         // Winit shows its windows when creating them, but that has no effect without a scene.
         if !window.isHidden() {
             window.makeKeyAndVisible();

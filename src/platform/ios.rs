@@ -77,9 +77,10 @@
 //!
 //! With the manifest, UIKit connects the application's window scene after launching, and windows
 //! are placed in that scene. Windows created while no scene is connected, and windows whose scene
-//! disconnected, are shown once a scene connects. Showing windows on other screens is not
-//! supported with scenes, as that would need a scene per screen; fullscreen requests for another
-//! screen use the scene's screen instead.
+//! disconnected, are shown once a scene connects. Winit supports one scene: keep
+//! `UIApplicationSupportsMultipleScenes` false. Showing windows on other screens is not supported
+//! with scenes, as that would need a scene per screen; fullscreen requests for another screen use
+//! the scene's screen instead, or the main screen while no scene is connected.
 //!
 //! Without the manifest, winit uses the application-based life cycle.
 //!
