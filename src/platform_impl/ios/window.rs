@@ -191,7 +191,7 @@ impl Inner {
             app_state::queue_gl_or_metal_redraw(mtm, self.window.clone());
         } else {
             let mtm = MainThreadMarker::new().unwrap();
-            app_state::queue_redraw(mtm, self.window.clone(), &self.view);
+            app_state::queue_redraw(mtm, &self.view);
         }
     }
 

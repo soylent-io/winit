@@ -15,12 +15,12 @@ use core_foundation::runloop::{
 };
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{msg_send, sel};
+use objc2::{msg_send, sel, Message};
 use objc2_core_foundation::{CGRect, CGSize};
 use objc2_foundation::{
     MainThreadMarker, NSInteger, NSObjectProtocol, NSOperatingSystemVersion, NSProcessInfo,
 };
-use objc2_ui_kit::{UIApplication, UICoordinateSpace, UIView};
+use objc2_ui_kit::{UIApplication, UIApplicationState, UICoordinateSpace, UIView};
 
 use super::scene;
 use super::window::WinitUIWindow;
@@ -139,8 +139,10 @@ pub(crate) struct AppState {
     app_state: Option<AppStateImpl>,
     control_flow: ControlFlow,
     waker: EventLoopWaker,
-    /// Redraws requested while processing redraws, drawing or waiting, for the next iteration.
+    /// Redraws requested while processing redraws or waiting, for the next iteration.
     pending_gpu_redraws: HashSet<Retained<WinitUIWindow>>,
+    /// Views whose `drawRect:` requested a redraw, to mark for display in the next iteration.
+    pending_displays: HashSet<Retained<UIView>>,
     /// Whether `drawRect:` runs, during which UIKit ignores `setNeedsDisplay`.
     drawing: bool,
 }
@@ -169,6 +171,7 @@ impl AppState {
                     control_flow: ControlFlow::default(),
                     waker,
                     pending_gpu_redraws: HashSet::new(),
+                    pending_displays: HashSet::new(),
                     drawing: false,
                 });
             }
@@ -296,6 +299,9 @@ impl AppState {
         };
 
         let queued_gpu_redraws = mem::take(&mut self.pending_gpu_redraws);
+        for view in mem::take(&mut self.pending_displays) {
+            view.setNeedsDisplay();
+        }
         self.set_state(AppStateImpl::ProcessingEvents {
             handler,
             queued_gpu_redraws,
@@ -395,7 +401,7 @@ impl AppState {
             },
         }
         // A redraw requested while processing redraws waits for the next iteration.
-        if !self.pending_gpu_redraws.is_empty() {
+        if !self.pending_gpu_redraws.is_empty() || !self.pending_displays.is_empty() {
             self.waker.start()
         }
     }
@@ -460,7 +466,7 @@ pub(crate) fn queue_gl_or_metal_redraw(mtm: MainThreadMarker, window: Retained<W
 
 /// Sends `RedrawRequested` from `drawRect:`.
 pub(crate) fn handle_draw_rect(mtm: MainThreadMarker, window: &WinitUIWindow) {
-    AppState::get_mut(mtm).drawing = true;
+    let was_drawing = mem::replace(&mut AppState::get_mut(mtm).drawing, true);
     handle_nonuser_event(
         mtm,
         EventWrapper::StaticEvent(Event::WindowEvent {
@@ -468,15 +474,14 @@ pub(crate) fn handle_draw_rect(mtm: MainThreadMarker, window: &WinitUIWindow) {
             event: WindowEvent::RedrawRequested,
         }),
     );
-    AppState::get_mut(mtm).drawing = false;
+    AppState::get_mut(mtm).drawing = was_drawing;
 }
 
 /// Redraws a view that UIKit draws, through `drawRect:`.
-pub(crate) fn queue_redraw(mtm: MainThreadMarker, window: Retained<WinitUIWindow>, view: &UIView) {
+pub(crate) fn queue_redraw(mtm: MainThreadMarker, view: &UIView) {
     let mut this = AppState::get_mut(mtm);
     if this.drawing {
-        // Sent in the next iteration, without `drawRect:`.
-        let _ = this.pending_gpu_redraws.insert(window);
+        let _ = this.pending_displays.insert(view.retain());
         this.waker.start();
     } else {
         drop(this);
@@ -496,6 +501,10 @@ pub fn did_finish_launching(mtm: MainThreadMarker) {
     };
 
     this.waker.start();
+
+    // An app launched in the background gets no `UIApplicationDidEnterBackgroundNotification`.
+    let application = UIApplication::sharedApplication(mtm);
+    scene::set_app_occluded(application.applicationState() == UIApplicationState::Background);
 
     // have to drop RefMut because the window setup code below can trigger new events
     drop(this);
