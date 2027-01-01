@@ -138,23 +138,23 @@ define_class!(
         }
 
         #[unsafe(method(touchesBegan:withEvent:))]
-        fn touches_began(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.handle_touches(touches)
+        fn touches_began(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+            self.handle_touches(touches, event)
         }
 
         #[unsafe(method(touchesMoved:withEvent:))]
-        fn touches_moved(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.handle_touches(touches)
+        fn touches_moved(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+            self.handle_touches(touches, event)
         }
 
         #[unsafe(method(touchesEnded:withEvent:))]
-        fn touches_ended(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.handle_touches(touches)
+        fn touches_ended(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+            self.handle_touches(touches, event)
         }
 
         #[unsafe(method(touchesCancelled:withEvent:))]
-        fn touches_cancelled(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.handle_touches(touches)
+        fn touches_cancelled(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+            self.handle_touches(touches, event)
         }
 
         #[unsafe(method(pinchGesture:))]
@@ -463,42 +463,18 @@ impl WinitView {
         }
     }
 
-    fn handle_touches(&self, touches: &NSSet<UITouch>) {
+    fn handle_touches(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
         let window = self.window().unwrap();
+        let window_id = RootWindowId(window.id());
         let mut touch_events = Vec::new();
         let os_supports_force = app_state::os_capabilities().force_touch;
+        let device_supports_force =
+            self.traitCollection().forceTouchCapability() == UIForceTouchCapability::Available;
+        let scale_factor = self.contentScaleFactor();
         // `UITouch` times count from the system start, like `systemUptime`
         let now = Instant::now();
         let uptime = NSProcessInfo::processInfo().systemUptime();
         for touch in touches {
-            let logical_location = touch.locationInView(None);
-            let touch_type = touch.r#type();
-            let force = if os_supports_force {
-                let trait_collection = self.traitCollection();
-                let touch_capability = trait_collection.forceTouchCapability();
-                // Both the OS _and_ the device need to be checked for force touch support.
-                if touch_capability == UIForceTouchCapability::Available
-                    || touch_type == UITouchType::Pencil
-                {
-                    let force = touch.force();
-                    let max_possible_force = touch.maximumPossibleForce();
-                    let altitude_angle: Option<f64> = if touch_type == UITouchType::Pencil {
-                        let angle = touch.altitudeAngle();
-                        Some(angle as _)
-                    } else {
-                        None
-                    };
-                    Some(Force::Calibrated {
-                        force: force as _,
-                        max_possible_force: max_possible_force as _,
-                        altitude_angle,
-                    })
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
             let touch_id = Retained::as_ptr(&touch) as u64;
             let phase = touch.phase();
             let phase = match phase {
@@ -510,26 +486,54 @@ impl WinitView {
                 _ => panic!("unexpected touch phase: {phase:?}"),
             };
 
-            let physical_location = {
-                let scale_factor = self.contentScaleFactor();
-                PhysicalPosition::from_logical::<(f64, f64), f64>(
+            let mut push = |sample: &UITouch| {
+                let logical_location = sample.locationInView(None);
+                let touch_type = sample.r#type();
+                // Both the OS _and_ the device need to be checked for force touch support.
+                let force = if os_supports_force
+                    && (device_supports_force || touch_type == UITouchType::Pencil)
+                {
+                    let altitude_angle: Option<f64> = if touch_type == UITouchType::Pencil {
+                        Some(sample.altitudeAngle() as _)
+                    } else {
+                        None
+                    };
+                    Some(Force::Calibrated {
+                        force: sample.force() as _,
+                        max_possible_force: sample.maximumPossibleForce() as _,
+                        altitude_angle,
+                    })
+                } else {
+                    None
+                };
+                let physical_location = PhysicalPosition::from_logical::<(f64, f64), f64>(
                     (logical_location.x as _, logical_location.y as _),
                     scale_factor as f64,
-                )
+                );
+                touch_events.push(EventWrapper::StaticEvent(Event::WindowEvent {
+                    window_id,
+                    event: WindowEvent::Touch(Touch {
+                        device_id: DEVICE_ID,
+                        id: touch_id,
+                        location: physical_location,
+                        force,
+                        time: Duration::try_from_secs_f64((uptime - sample.timestamp()).max(0.0))
+                            .ok()
+                            .and_then(|ago| now.checked_sub(ago)),
+                        phase,
+                    }),
+                }));
             };
-            touch_events.push(EventWrapper::StaticEvent(Event::WindowEvent {
-                window_id: RootWindowId(window.id()),
-                event: WindowEvent::Touch(Touch {
-                    device_id: DEVICE_ID,
-                    id: touch_id,
-                    location: physical_location,
-                    force,
-                    time: Duration::try_from_secs_f64((uptime - touch.timestamp()).max(0.0))
-                        .ok()
-                        .and_then(|ago| now.checked_sub(ago)),
-                    phase,
-                }),
-            }));
+
+            // The samples UIKit coalesced into a move, the touch last
+            match event
+                .filter(|_| phase == TouchPhase::Moved)
+                .and_then(|event| event.coalescedTouchesForTouch(&touch))
+                .filter(|samples| !samples.is_empty())
+            {
+                Some(samples) => samples.iter().for_each(|sample| push(&sample)),
+                None => push(&touch),
+            }
         }
         let mtm = MainThreadMarker::new().unwrap();
         app_state::handle_nonuser_events(mtm, touch_events);
