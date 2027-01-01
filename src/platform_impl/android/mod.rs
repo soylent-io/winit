@@ -520,6 +520,15 @@ impl<T: 'static> EventLoop<T> {
                     },
                 };
                 if let Some(phase) = phase {
+                    // Input event times count on `CLOCK_MONOTONIC`, in nanoseconds
+                    let now = Instant::now();
+                    let monotonic = monotonic_time();
+                    let time = |nanos: i64| {
+                        let ago =
+                            monotonic.saturating_sub(Duration::from_nanos(nanos.max(0) as u64));
+                        now.checked_sub(ago)
+                    };
+
                     let pointers: Box<dyn Iterator<Item = android_activity::input::Pointer<'_>>> =
                         match phase {
                             event::TouchPhase::Started | event::TouchPhase::Ended => {
@@ -547,7 +556,7 @@ impl<T: 'static> EventLoop<T> {
                                 location,
                                 id: pointer.pointer_id() as u64,
                                 force: Some(Force::Normalized(pointer.pressure() as f64)),
-                                time: None,
+                                time: time(motion_event.event_time()),
                             }),
                         };
                         callback(event, self.window_target());
@@ -1307,4 +1316,12 @@ impl VideoModeHandle {
     pub fn monitor(&self) -> MonitorHandle {
         self.monitor.clone()
     }
+}
+
+/// The time on `CLOCK_MONOTONIC`.
+fn monotonic_time() -> Duration {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `time` is a valid `timespec`.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
+    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
 }
