@@ -1,11 +1,12 @@
 #![allow(clippy::unnecessary_cast)]
 use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect};
-use objc2_foundation::{MainThreadMarker, NSObject, NSSet, NSString};
+use objc2_foundation::{MainThreadMarker, NSObject, NSProcessInfo, NSSet, NSString};
 use objc2_ui_kit::{
     UICoordinateSpace, UIEvent, UIForceTouchCapability, UIGestureRecognizer,
     UIGestureRecognizerDelegate, UIGestureRecognizerState, UIKeyInput, UIPanGestureRecognizer,
@@ -466,6 +467,9 @@ impl WinitView {
         let window = self.window().unwrap();
         let mut touch_events = Vec::new();
         let os_supports_force = app_state::os_capabilities().force_touch;
+        // `UITouch` times count from the system start, like `systemUptime`
+        let now = Instant::now();
+        let uptime = NSProcessInfo::processInfo().systemUptime();
         for touch in touches {
             let logical_location = touch.locationInView(None);
             let touch_type = touch.r#type();
@@ -520,7 +524,9 @@ impl WinitView {
                     id: touch_id,
                     location: physical_location,
                     force,
-                    time: None,
+                    time: Duration::try_from_secs_f64((uptime - touch.timestamp()).max(0.0))
+                        .ok()
+                        .and_then(|ago| now.checked_sub(ago)),
                     phase,
                 }),
             }));
