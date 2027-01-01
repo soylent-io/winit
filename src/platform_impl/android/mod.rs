@@ -541,25 +541,50 @@ impl<T: 'static> EventLoop<T> {
                             },
                         };
 
-                    for pointer in pointers {
-                        let location =
-                            PhysicalPosition { x: pointer.x() as _, y: pointer.y() as _ };
-                        trace!(
-                            "Input event {device_id:?}, {phase:?}, loc={location:?}, \
-                             pointer={pointer:?}"
-                        );
+                    let mut emit = |id: i32, x: f32, y: f32, pressure: f32, nanos: i64| {
+                        let location = PhysicalPosition { x: x as _, y: y as _ };
+                        trace!("Input event {device_id:?}, {phase:?}, loc={location:?}, id={id}");
                         let event = event::Event::WindowEvent {
                             window_id,
                             event: event::WindowEvent::Touch(event::Touch {
                                 device_id,
                                 phase,
                                 location,
-                                id: pointer.pointer_id() as u64,
-                                force: Some(Force::Normalized(pointer.pressure() as f64)),
-                                time: time(motion_event.event_time()),
+                                id: id as u64,
+                                force: Some(Force::Normalized(pressure as f64)),
+                                time: time(nanos),
                             }),
                         };
                         callback(event, self.window_target());
+                    };
+
+                    // The samples Android batched into this move, oldest first
+                    if phase == event::TouchPhase::Moved {
+                        let size = motion_event.pointer_at_index(0).history().len();
+
+                        for index in 0..size {
+                            for pointer in motion_event.pointers() {
+                                if let Some(sample) = pointer.history().nth(index) {
+                                    emit(
+                                        pointer.pointer_id(),
+                                        sample.x(),
+                                        sample.y(),
+                                        sample.pressure(),
+                                        sample.event_time(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+
+                    for pointer in pointers {
+                        emit(
+                            pointer.pointer_id(),
+                            pointer.x(),
+                            pointer.y(),
+                            pointer.pressure(),
+                            motion_event.event_time(),
+                        );
                     }
                 }
             },

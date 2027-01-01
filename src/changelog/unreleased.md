@@ -46,7 +46,7 @@ changelog entry.
   must adopt to launch. It's used when the application's `Info.plist` declares a
   `UIApplicationSceneManifest`, see the `platform::ios` documentation.
 - Add `Touch::time`, the time the system sampled a touch, implemented on iOS and Android.
-- On iOS, report the touches that UIKit coalesced into a move.
+- On iOS and Android, report the touches that the system coalesced into a move.
 
 ### Fixed
 
