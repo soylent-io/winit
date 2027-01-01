@@ -45,6 +45,7 @@ changelog entry.
 - On iOS, support UIKit's scene-based life cycle, which applications built with the iOS 27 SDK
   must adopt to launch. It's used when the application's `Info.plist` declares a
   `UIApplicationSceneManifest`, see the `platform::ios` documentation.
+- Add `Touch::time`, the time the system sampled a touch, implemented on iOS and Android.
 
 ### Fixed
 

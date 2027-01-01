@@ -520,6 +520,7 @@ impl WinitView {
                     id: touch_id,
                     location: physical_location,
                     force,
+                    time: None,
                     phase,
                 }),
             }));

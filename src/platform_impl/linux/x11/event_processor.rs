@@ -1397,6 +1397,7 @@ impl EventProcessor {
                     phase,
                     location,
                     force: None, // TODO
+                    time: None,
                     id,
                 }),
             };

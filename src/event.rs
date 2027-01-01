@@ -873,6 +873,15 @@ pub struct Touch {
     pub force: Option<Force>,
     /// Unique identifier of a finger.
     pub id: u64,
+    /// When the system sampled the touch, if it reports it.
+    ///
+    /// Systems that batch touch samples per frame report them late and
+    /// together; this tells their real spacing, e.g. to measure velocity.
+    ///
+    /// ## Platform-specific
+    ///
+    /// - Only available on **iOS** and **Android**.
+    pub time: Option<Instant>,
 }
 
 /// Describes the force of a touch event
@@ -1104,6 +1113,7 @@ mod tests {
                     location: (0.0, 0.0).into(),
                     id: 0,
                     force: Some(event::Force::Normalized(0.0)),
+                    time: None,
                 }));
                 with_window_event(ThemeChanged(crate::window::Theme::Light));
                 with_window_event(Occluded(true));
@@ -1193,6 +1203,7 @@ mod tests {
             location: (0.0, 0.0).into(),
             id: 0,
             force: Some(event::Force::Normalized(0.0)),
+            time: None,
         }
         .clone();
         let _ =

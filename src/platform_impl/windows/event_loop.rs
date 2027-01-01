@@ -1974,6 +1974,7 @@ unsafe fn public_window_callback_inner(
                             },
                             location,
                             force: None, // WM_TOUCH doesn't support pressure information
+                            time: None,
                             id: input.dwID as u64,
                             device_id: DEVICE_ID,
                         }),
@@ -2120,6 +2121,7 @@ unsafe fn public_window_callback_inner(
                             },
                             location,
                             force,
+                            time: None,
                             id: pointer_info.pointerId as u64,
                             device_id: DEVICE_ID,
                         }),
